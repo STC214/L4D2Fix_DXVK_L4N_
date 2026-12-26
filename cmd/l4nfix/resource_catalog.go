@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type catalogResource struct {
@@ -146,6 +147,8 @@ func downloadCatalogResource(ctx context.Context, client *http.Client, res strin
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
+	started := time.Now()
+	appendLog(fmt.Sprintf("[history] 下载 %s %s · %.1f MiB", r.Kind, r.Version, float64(r.Size)/(1<<20)))
 	resp, err := dxvkGET(ctx, client, r.URL, false)
 	if err != nil {
 		f.Close()
@@ -192,7 +195,7 @@ func downloadCatalogResource(ctx context.Context, client *http.Client, res strin
 	if err := renameFileRetry(archive, target); err != nil {
 		return err
 	}
-	appendLog("[history] " + r.Kind + " " + r.Version + " 下载校验完成，可离线使用")
+	appendLog(fmt.Sprintf("[history] %s %s 下载校验完成 · %s · 可离线使用", r.Kind, r.Version, time.Since(started).Round(time.Millisecond)))
 	return nil
 }
 

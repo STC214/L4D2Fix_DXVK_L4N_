@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -86,72 +85,53 @@ func runCheckUpdates() (result error) {
 	if e != nil {
 		return e
 	}
-	// Keep complete local versions usable even if a remote check fails.
+	res := resourceRoot(root)
+	steam, github := workshopClient(), dxvkReleaseClient()
+	l4n := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		return checkL4NUpdates(ctx, steam, github, workshopAPI, l4nReleaseAPI, res)
+	}
 	workshop := func() error {
-		l4nCtx, l4nCancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		l4nErr := checkL4NUpdates(l4nCtx, workshopClient(), dxvkReleaseClient(), workshopAPI, l4nReleaseAPI, resourceRoot(root))
-		l4nCancel()
-		// Independent budget: a slow L4N history batch must not expire the
-		// original enhancement-platform check before it even starts.
 		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Minute)
 		defer cancel()
-		var modErrors []error
-		client := workshopClient()
-		err := checkWorkshopPlatforms(ctx, client, workshopAPI, resourceRoot(root), workshopPlatforms[1:], func(r workshopResource) {
+		var skeeto workshopResource
+		err := checkWorkshopPlatforms(ctx, steam, workshopAPI, res, workshopPlatforms[1:], func(r workshopResource) {
 			if r.Platform == "skeeto" {
-				if err := prepareSkeetoModCache(ctx, client, workshopAPI, resourceRoot(root), r); err != nil {
-					appendLog("[update] Skeeto 工坊 MOD 准备失败: " + err.Error())
-					modErrors = append(modErrors, err)
-					return
-				}
+				skeeto = r
 			}
-			platformReadyMu.Lock()
-			platformReady[r.Platform] = r
-			platformReadyMu.Unlock()
-			invokeUI(func() {
-				refreshPlatformChoices()
-			})
 		})
-		return errors.Join(append(modErrors, err, l4nErr)...)
+		if skeeto.Platform != "" {
+			if modErr := prepareSkeetoModCache(ctx, steam, workshopAPI, res, skeeto); modErr != nil {
+				err = errors.Join(err, fmt.Errorf("Skeeto 工坊 MOD 准备失败: %w", modErr))
+			}
+		}
+		return err
 	}
 	dxvk := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer cancel()
-		r, err := checkDXVKUpdate(ctx, dxvkReleaseClient(), dxvkReleaseAPI, resourceRoot(root))
-		if err != nil {
-			return err
+		_, err := checkDXVKUpdate(ctx, github, dxvkReleaseAPI, res)
+		return err
+	}
+	return checkUpdateSources(updateSource{"L4N", l4n}, updateSource{"Skeeto / EVO", workshop}, updateSource{"DXVK", dxvk})
+}
+
+func runDownloadDXVKHistory() error {
+	root, err := packageRoot()
+	if err != nil {
+		return err
+	}
+	defer invokeUI(loadDxvkOptionsIntoCombo)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	var history []catalogResource
+	for _, r := range embeddedResourceCatalog.History {
+		if r.Kind == "dxvk" {
+			history = append(history, r)
 		}
-		changeWorkflow(func(s *workflowState) { s.DXVKReady = true })
-		invokeUI(func() {
-			loadDxvkOptionsIntoCombo()
-			for i, opt := range dxvkOptions {
-				if strings.EqualFold(filepath.Clean(opt.Dir), filepath.Join(resourceRoot(root), r.Archive)) {
-					procSendMessageW.Call(comboDxvk, cbSetCurSel, uintptr(i), 0)
-				}
-			}
-		})
-		return nil
 	}
-	var networkErr error
-	if workflowSnapshot().Network != checkPassed {
-		networkErr = runCheckNetwork()
-	}
-	updateErr := checkUpdateSources(workshop, dxvk)
-	var historyErr error
-	if workflowSnapshot().Network == checkPassed {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		var history []catalogResource
-		for _, r := range embeddedResourceCatalog.History {
-			if r.Kind == "dxvk" {
-				history = append(history, r)
-			}
-		}
-		historyErr = downloadEmbeddedHistory(ctx, dxvkReleaseClient(), resourceRoot(root), history)
-		cancel()
-	} else {
-		appendLog("[update] 网络检测未通过，跳过历史版本批量下载；已有本地版本仍可部署")
-	}
-	return errors.Join(networkErr, updateErr, historyErr)
+	return downloadEmbeddedHistory(ctx, dxvkReleaseClient(), resourceRoot(root), history)
 }
 func runDeployPlatform() error {
 	// Controls are frozen by guarded while the worker reads the selection.

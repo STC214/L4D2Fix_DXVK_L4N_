@@ -162,3 +162,54 @@ func TestEvoActualPackageInventory(t *testing.T) {
 	}
 	t.Logf("actual resource: %d files, %d plugin DLLs; all normalized payload hashes verified", len(info.Files), plugins)
 }
+
+func TestEvoImportLibraryIsNotDeployed(t *testing.T) {
+	root := t.TempDir()
+	testFiles(t, root, map[string][]byte{
+		"bin/neko/plugins/evo/EvoShader.dll":     testDLL(0x14c),
+		"bin/neko/plugins/L4D2JiggleTuner.dll.a": []byte("import library"),
+		"Evolved/config.sample":                  []byte("sample"),
+		"bin/winmm.dll":                          testDLL(0x14c),
+		"Evolved/d3d9.dll":                       testDLL(0x14c),
+	})
+	rows, err := normalizedMappings("evolved", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || filepath.ToSlash(rows[0].Relative) != "Evolved/config.sample" ||
+		filepath.ToSlash(rows[1].Relative) != "bin/neko/plugins/evo/EvoShader.dll" {
+		t.Fatalf("unexpected deployment: %+v", rows)
+	}
+}
+
+func TestEvoOldImportLibraryJournalCanStillRollBack(t *testing.T) {
+	root, res, game := platformTestEnvironment(t)
+	if err := deployPlatform(root, res, game, "evolved", ""); err != nil {
+		t.Fatal(err)
+	}
+	const relative = "bin/neko/plugins/L4D2JiggleTuner.dll.a"
+	backup := filepath.Join(root, platformBackupName)
+	m, err := checkedInstallManifest(backup, game)
+	if err != nil || len(m.PackageSources) != 1 {
+		t.Fatalf("deployment journal: %v (%+v)", err, m)
+	}
+	testFiles(t, root, map[string][]byte{"legacy-library": []byte("old deployed import library")})
+	testFiles(t, game, map[string][]byte{relative: []byte("preexisting local file")})
+	src := filepath.Join(root, "legacy-library")
+	h, err := fileHash(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.PackageSources[0].Files = append(m.PackageSources[0].Files, packageMapping{Relative: filepath.FromSlash(relative), SHA256: h})
+	dst := filepath.Join(game, filepath.FromSlash(relative))
+	if err := copyWithBackup(m, backup, game, src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := restorePlatform(root, game, true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil || string(b) != "preexisting local file" {
+		t.Fatalf("original file not restored: %q, %v", b, err)
+	}
+}

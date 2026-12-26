@@ -54,8 +54,11 @@ func platformMappings(kind, root string, files []string) ([]packageMapping, erro
 			Layout  int  `json:"install_layout"`
 			Migrate bool `json:"requires_manual_migrate"`
 		}
-		if json.Unmarshal(b, &m) != nil || m.Layout != 2 || m.Migrate {
-			return nil, fmt.Errorf("Skeeto 需要单独迁移或布局审核")
+		if json.Unmarshal(b, &m) != nil || m.Layout != 2 {
+			return nil, fmt.Errorf("Skeeto 安装布局待审核")
+		}
+		if m.Migrate {
+			return nil, fmt.Errorf("Skeeto 要求手动迁移：退出游戏，将完整包解压到游戏目录外，并按包内 README 操作")
 		}
 		b, e = os.ReadFile(filepath.Join(root, byPath["skeeto/commands.txt"]))
 		if e != nil || !strings.Contains(string(b), "skeeto_nav [0|1]") {
@@ -77,6 +80,11 @@ func platformMappings(kind, root string, files []string) ([]packageMapping, erro
 	}
 	var out []packageMapping
 	for key, f := range byPath {
+		// Skip import libraries for new installs, but retain the former
+		// ownership rule so existing Evo journals can restore these files.
+		if kind == "evolved" && strings.HasPrefix(key, "bin/neko/plugins/") && strings.HasSuffix(key, ".dll.a") {
+			continue
+		}
 		allow := platformOwnedRelative(kind, key) && (kind == "evolved" || key != "left4dead2/cfg/autoexec.cfg")
 		if kind == "skeeto" && (key == skeetoAddonListRel || isSkeetoModRelative(key)) {
 			allow = false

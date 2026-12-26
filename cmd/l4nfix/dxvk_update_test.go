@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -225,22 +226,27 @@ func TestDXVKGitHubHostAndRateLimit(t *testing.T) {
 }
 func TestUpdateSourcesAreIndependent(t *testing.T) {
 	for _, bad := range []string{"steam", "dxvk", "both", "none"} {
-		calls := 0
-		e := checkUpdateSources(func() error {
-			calls++
+		started := make(chan struct{})
+		overlapped := false
+		e := checkUpdateSources(updateSource{"steam", func() error {
+			select {
+			case <-started:
+				overlapped = true
+			case <-time.After(time.Second):
+			}
 			if bad == "steam" || bad == "both" {
 				return fmt.Errorf("steam failed")
 			}
 			return nil
-		}, func() error {
-			calls++
+		}}, updateSource{"dxvk", func() error {
+			close(started)
 			if bad == "dxvk" || bad == "both" {
 				return fmt.Errorf("dxvk failed")
 			}
 			return nil
-		})
-		if calls != 2 || (e == nil) != (bad == "none") {
-			t.Fatal(calls, e)
+		}})
+		if !overlapped || (e == nil) != (bad == "none") {
+			t.Fatal(overlapped, e)
 		}
 	}
 }
@@ -260,6 +266,41 @@ func TestDXVKUpdateCancellationAndCachePath(t *testing.T) {
 	}
 	if _, e := dxvkCachedArchive(res, dxvkDownloadRecord{Archive: "../evil.tar.gz", Asset: r.Assets[0]}); e == nil {
 		t.Fatal("cache escaped root")
+	}
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func TestDXVKCancelledAfterTransferDoesNotPublish(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	payload := dxvkUpdateFixture(t, dxvkFixture("x32/"))
+	release := dxvkUpdateRelease(payload)
+	res := t.TempDir()
+	downloads := 0
+	c := dxvkTestClient(t, release, payload, &downloads)
+	base := c.Transport
+	c.Transport = workshopTransport(func(req *http.Request) (*http.Response, error) {
+		resp, err := base.RoundTrip(req)
+		if err == nil && req.URL.Host == "github.com" {
+			resp.Body = cancelOnClose{resp.Body, cancel}
+		}
+		return resp, err
+	})
+	if _, err := checkDXVKUpdate(ctx, c, dxvkReleaseAPI, res); !errors.Is(err, context.Canceled) {
+		t.Fatalf("after a complete transfer, cancellation returned %v", err)
+	}
+	if downloads != 1 || len(discoverVersionOptions(res, "dxvk", "dxvk")) != 0 ||
+		exists(filepath.Join(res, "dxvk-index.json")) {
+		t.Fatal("cancelled transfer published a resource")
 	}
 }
 func TestLiveDXVKUpdate(t *testing.T) {

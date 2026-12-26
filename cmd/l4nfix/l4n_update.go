@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"l4nfix/internal/pathguard"
 )
@@ -41,6 +42,8 @@ func checkL4NBackupNetwork(ctx context.Context, c *http.Client, endpoint string)
 
 // Versions come from tags and payloads, never Release publication order.
 func fetchL4NReleases(ctx context.Context, c *http.Client, endpoint string) ([]catalogResource, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
 	var rows []catalogResource
 	for page := 1; page <= 100; page++ {
 		resp, err := dxvkGET(ctx, c, fmt.Sprintf("%s?per_page=100&page=%d", endpoint, page), true)
@@ -109,7 +112,21 @@ func l4nVersionKey(v string) string {
 // that merely exist. Corrupt/incomplete imports cannot suppress updates.
 func localL4NVersions(res string) map[string]bool {
 	out := map[string]bool{}
+	shipped := map[string]catalogResource{}
+	for _, r := range embeddedResourceCatalog.Bundled {
+		if r.Kind == "l4n" {
+			shipped[strings.ToLower(filepath.Clean(filepath.Join(res, filepath.FromSlash(r.Archive))))] = r
+		}
+	}
 	for _, o := range discoverVersionOptions(res, "l4n", "l4n") {
+		// Exact bytes of a validated bundled archive need not be unpacked and
+		// copied on every update. Imports and changed files still go through
+		// full layout and payload version validation below.
+		if r, ok := shipped[strings.ToLower(filepath.Clean(o.Dir))]; ok &&
+			pathguard.Within(res, o.Dir) == nil && catalogFileMatches(o.Dir, r) {
+			out[l4nVersionKey(r.Version)] = true
+			continue
+		}
 		p, e := preparePackage(o.Dir, res, "l4n")
 		if e != nil {
 			continue

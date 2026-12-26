@@ -80,6 +80,8 @@ func fetchWorkshopDetails(ctx context.Context, c *http.Client, endpoint string) 
 }
 
 func fetchWorkshopDetailsFor(ctx context.Context, c *http.Client, endpoint string, platforms []workshopPlatform) ([]workshopDetail, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	form := url.Values{"itemcount": {strconv.Itoa(len(platforms))}}
 	for i, p := range platforms {
 		form.Set(fmt.Sprintf("publishedfileids[%d]", i), p.ID)

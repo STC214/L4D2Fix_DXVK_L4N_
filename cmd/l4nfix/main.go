@@ -382,6 +382,8 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 				go guarded("检测资源网络", runCheckNetwork)
 			case idCheckUpdates:
 				go guarded("检查平台更新", runCheckUpdatesWithGuidance)
+			case idDownloadDXVKHistory:
+				go guarded("补下载 DXVK 历史版本", runDownloadDXVKHistory)
 			case idDeployPlatform:
 				go guarded("部署平台", runDeployPlatform)
 			case idCleanPlatform:
@@ -446,9 +448,9 @@ func createControls(hwnd uintptr) {
 	btnCheckNetwork = button(hwnd, "检测资源网络", idCheckNetwork, 32, 158, 170, 36)
 	networkStatusCtl = label(hwnd, "", 216, 156, 264, 48)
 	groupBox(hwnd, "2  检测更新 · 可直接开始", 508, 82, 480, 136)
-	label(hwnd, "检查 L4N、DXVK、Skeeto / EVO 并下载校验。", 524, 110, 448, 32)
+	updateStatusCtl = label(hwnd, "", 524, 110, 448, 32)
 	btnCheckUpdates = button(hwnd, "检查最新版并下载", idCheckUpdates, 524, 158, 186, 36)
-	updateStatusCtl = label(hwnd, "", 722, 156, 250, 48)
+	btnDownloadDXVKHistory = button(hwnd, "补下载 DXVK 历史版本", idDownloadDXVKHistory, 726, 158, 246, 36)
 
 	groupBox(hwnd, "3  L4N + DXVK · 基础部署", 16, 230, 480, 290)
 	label(hwnd, "DXVK 版本", 32, 256, 216, 20)
@@ -601,6 +603,8 @@ func buttonText(id uint32) string {
 		return "检测资源网络"
 	case idCheckUpdates:
 		return "检查最新版并下载"
+	case idDownloadDXVKHistory:
+		return "补下载 DXVK 历史版本"
 	case idDeployPlatform:
 		return "部署所选平台"
 	case idCleanPlatform:

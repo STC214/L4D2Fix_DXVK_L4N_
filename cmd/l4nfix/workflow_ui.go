@@ -9,9 +9,10 @@ import (
 )
 
 const idCheckNetwork = 1014
+const idDownloadDXVKHistory = 1015
 const windowWidth, windowHeight = 1020, 760
 
-var btnCheckNetwork, networkStatusCtl, updateStatusCtl uintptr
+var btnCheckNetwork, btnDownloadDXVKHistory, networkStatusCtl, updateStatusCtl uintptr
 
 type checkState uint8
 
@@ -72,7 +73,7 @@ func refreshWorkflowControls() {
 	busyMu.Lock()
 	working := busy
 	busyMu.Unlock()
-	for _, h := range []uintptr{btnCheckNetwork, btnCheckUpdates, comboDxvk, comboL4n,
+	for _, h := range []uintptr{btnCheckNetwork, btnCheckUpdates, btnDownloadDXVKHistory, comboDxvk, comboL4n,
 		btnBackupMod, btnRestoreMod, btnClean, btnClose, btnRefreshVersion, btnCleanPlatform, comboPlatform} {
 		enableControl(h, !working)
 	}

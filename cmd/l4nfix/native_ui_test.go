@@ -49,7 +49,7 @@ func TestNativeHiddenUIReadOnly(t *testing.T) {
 	if readText(btnRefreshVersion) != "刷新版本" {
 		t.Fatal("refresh caption missing")
 	}
-	for handle, want := range map[uintptr]string{btnCheckNetwork: "检测资源网络", btnCheckUpdates: "检查最新版并下载", btnDeployPlatform: "部署所选平台", btnCleanPlatform: "清理已部署平台", btnHelp: "使用说明（在线）"} {
+	for handle, want := range map[uintptr]string{btnCheckNetwork: "检测资源网络", btnCheckUpdates: "检查最新版并下载", btnDownloadDXVKHistory: "补下载 DXVK 历史版本", btnDeployPlatform: "部署所选平台", btnCleanPlatform: "清理已部署平台", btnHelp: "使用说明（在线）"} {
 		if handle == 0 || readText(handle) != want {
 			t.Fatalf("platform control missing: %s", want)
 		}
@@ -99,7 +99,7 @@ func TestNativeHiddenUIReadOnly(t *testing.T) {
 	enabled := func(h uintptr) bool { r, _, _ := user32.NewProc("IsWindowEnabled").Call(h); return r != 0 }
 	platformChoices = []string{"skeeto"}
 	setState(workflowState{}, false)
-	if !enabled(btnCheckNetwork) || !enabled(btnCheckUpdates) || !enabled(btnClean) || !enabled(btnCleanPlatform) || enabled(btnRun) || enabled(btnDeployPlatform) {
+	if !enabled(btnCheckNetwork) || !enabled(btnCheckUpdates) || !enabled(btnDownloadDXVKHistory) || !enabled(btnClean) || !enabled(btnCleanPlatform) || enabled(btnRun) || enabled(btnDeployPlatform) {
 		t.Fatal("initial prerequisites/independent cleanup incorrect")
 	}
 	ready := workflowState{L4NReady: true, DXVKReady: true} // Offline: no network or update check.
@@ -113,7 +113,7 @@ func TestNativeHiddenUIReadOnly(t *testing.T) {
 		t.Fatal("enhancement still locked after verified base")
 	}
 	setState(ready, true)
-	for _, h := range []uintptr{btnRun, btnDeployPlatform, btnCheckUpdates, btnCheckNetwork, btnClean, btnCleanPlatform} {
+	for _, h := range []uintptr{btnRun, btnDeployPlatform, btnCheckUpdates, btnDownloadDXVKHistory, btnCheckNetwork, btnClean, btnCleanPlatform} {
 		if enabled(h) {
 			t.Fatal("task controls active while busy")
 		}

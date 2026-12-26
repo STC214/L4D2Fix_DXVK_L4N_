@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"l4nfix/internal/pathguard"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -101,6 +103,8 @@ func dxvkGET(ctx context.Context, c *http.Client, raw string, metadata bool) (*h
 	return nil, fmt.Errorf("GitHub 请求重试结束")
 }
 func fetchDXVKRelease(ctx context.Context, c *http.Client, endpoint string) (dxvkRelease, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	var release dxvkRelease
 	resp, e := dxvkGET(ctx, c, endpoint, true)
 	if e != nil {
@@ -199,6 +203,9 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 		if record.ReleaseID == release.ID && record.Tag == release.Tag && record.Asset.ID == asset.ID && record.Asset.Size == asset.Size {
 			record.Asset = asset
 			if _, e = dxvkCachedArchive(res, record); e == nil {
+				if e = ctx.Err(); e != nil {
+					return record, e
+				}
 				record.Checked = time.Now().UTC().Format(time.RFC3339)
 				b, _ = json.MarshalIndent(record, "", "  ")
 				if e = writeFileAtomic(index, b, 0644); e != nil {
@@ -281,6 +288,9 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 	if n != asset.Size {
 		return record, fmt.Errorf("DXVK 下载长度不符: %d / %d", n, asset.Size)
 	}
+	if e = ctx.Err(); e != nil {
+		return record, e
+	}
 	hash, e := fileHash(tmp)
 	if e != nil {
 		return record, e
@@ -307,6 +317,9 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 	if prepared.SHA256 != hash {
 		return record, fmt.Errorf("DXVK 校验期间安装包发生变化")
 	}
+	if e = ctx.Err(); e != nil {
+		return record, e
+	}
 	if e = renameFileRetry(archive, target); e != nil {
 		return record, e
 	}
@@ -322,17 +335,29 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 	return record, nil
 }
 
-// Independent sources always run, even if Steam or GitHub fails first.
-func checkUpdateSources(workshop, dxvk func() error) error {
-	var failures []string
-	if e := workshop(); e != nil {
-		failures = append(failures, "Steam: "+e.Error())
+type updateSource struct {
+	name string
+	run  func() error
+}
+
+// Wait for all sources and retain successes even when another source fails.
+func checkUpdateSources(sources ...updateSource) error {
+	var wg sync.WaitGroup
+	failures := make([]error, len(sources))
+	for i, source := range sources {
+		wg.Go(func() {
+			start := time.Now()
+			appendLog("[update] 开始 " + source.name)
+			err := source.run()
+			if err != nil {
+				failures[i] = fmt.Errorf("%s: %w", source.name, err)
+			}
+			appendLog(fmt.Sprintf("[update] %s 用时 %s", source.name, time.Since(start).Round(time.Millisecond)))
+		})
 	}
-	if e := dxvk(); e != nil {
-		failures = append(failures, "DXVK: "+e.Error())
-	}
-	if len(failures) > 0 {
-		return fmt.Errorf("部分更新检查失败；成功项已保留: %s", strings.Join(failures, "; "))
+	wg.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return fmt.Errorf("部分更新检查失败；成功项已保留: %w", err)
 	}
 	return nil
 }

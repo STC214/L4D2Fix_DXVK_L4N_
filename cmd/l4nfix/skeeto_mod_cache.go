@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const skeetoModCacheDir = "skeeto_mods"
@@ -275,6 +276,21 @@ func validateModDetail(d workshopDetail) (workshopPlatform, error) {
 	return p, validateWorkshopDetail(p, d)
 }
 
+type modDownloadProgress struct {
+	io.Reader
+	read, next, total int64
+}
+
+func (r *modDownloadProgress) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.read += int64(n)
+	if r.read >= r.next && r.read < r.total {
+		appendLog(fmt.Sprintf("[update] Skeeto 素材下载 %.0f / %.0f MiB", float64(r.read)/(1<<20), float64(r.total)/(1<<20)))
+		r.next = r.read + 32<<20
+	}
+	return n, err
+}
+
 func cacheSkeetoMod(ctx context.Context, c *http.Client, res string, d workshopDetail, existing []skeetoModResource, source string) (skeetoModResource, error) {
 	r := skeetoModResource{Detail: d, Archive: filepath.Join(skeetoModCacheDir, d.ID+"-"+d.Content+".vpk")}
 	if e := ctx.Err(); e != nil {
@@ -304,10 +320,12 @@ func cacheSkeetoMod(ctx context.Context, c *http.Client, res string, d workshopD
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
+	started := time.Now()
 	var reader io.ReadCloser
 	if source != "" {
 		reader, e = os.Open(source)
 	} else {
+		appendLog(fmt.Sprintf("[update] 下载 Skeeto MOD %s · %.1f MiB", d.ID, float64(d.Size)/(1<<20)))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.URL, nil)
 		if err != nil {
 			f.Close()
@@ -329,7 +347,11 @@ func cacheSkeetoMod(ctx context.Context, c *http.Client, res string, d workshopD
 		f.Close()
 		return r, e
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(reader, int64(d.Size)+1))
+	var body io.Reader = io.LimitReader(reader, int64(d.Size)+1)
+	if source == "" {
+		body = &modDownloadProgress{Reader: body, next: 32 << 20, total: int64(d.Size)}
+	}
+	n, copyErr := io.Copy(f, body)
 	reader.Close()
 	syncErr := f.Sync()
 	closeErr := f.Close()
@@ -364,7 +386,7 @@ func cacheSkeetoMod(ctx context.Context, c *http.Client, res string, d workshopD
 	if e = renameFileRetry(tmp, target); e != nil {
 		return r, e
 	}
-	appendLog("[update] MOD " + d.ID + " 原始 VPK 已缓存")
+	appendLog(fmt.Sprintf("[update] MOD %s 原始 VPK 已缓存 · %s", d.ID, time.Since(started).Round(time.Millisecond)))
 	return r, nil
 }
 
