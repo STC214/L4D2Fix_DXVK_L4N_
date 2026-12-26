@@ -68,19 +68,50 @@ func TestNativeHiddenUIReadOnly(t *testing.T) {
 	}
 	updateDownloadUI(downloadSnapshot{written: 30 << 20, total: 100 << 20, active: 2})
 	peekMessage := user32.NewProc("PeekMessageW")
-	for {
-		var m msg
-		ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&m)), hwnd, wmAppInvoke, wmAppInvoke, 1)
-		if ok == 0 {
-			break
+	drainUI := func() {
+		for {
+			var m msg
+			ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&m)), hwnd, wmAppInvoke, wmAppInvoke, 1)
+			if ok == 0 {
+				break
+			}
+			procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 		}
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
+	drainUI()
 	const pbmGetPos = 0x0400 + 8
-	if position, _, _ := procSendMessageW.Call(progress, pbmGetPos, 0, 0); position != 30 ||
-		readText(statusCtl) != "下载 30% · 30.00 / 100.00 MiB" {
-		t.Fatalf("section 5 download progress = %d, %q", position, readText(statusCtl))
+	checkProgress := func(wantPos uintptr, wantText string) {
+		t.Helper()
+		drainUI()
+		position, _, _ := procSendMessageW.Call(progress, pbmGetPos, 0, 0)
+		if caption := readText(statusCtl); position != wantPos || caption != wantText {
+			t.Fatalf("section 5 = %d, %q; want %d, %q", position, caption, wantPos, wantText)
+		}
 	}
+	checkProgress(30, "下载 30% · 30.00 / 100.00 MiB")
+	updateNetworkCheckUI(networkCheckProgress{done: 4, total: networkCheckTotal(), failed: 1, skipped: 2})
+	checkProgress(50, "网络检测 4/8 · 失败 1 · 跳过 2")
+	network := networkCheckProgress{done: networkCheckTotal(), total: networkCheckTotal(), failed: 1, skipped: 4}
+	updateNetworkCheckUI(network)
+	probeErr := fmt.Errorf("fixture: Steam unavailable")
+	finishOperationUI(probeErr, network.finalStatus(probeErr))
+	checkProgress(99, "网络检测未通过 8/8 · 失败 1 · 跳过 4")
+	// Starting the next task resets the shared bar; byte totals take over.
+	setProgress(0)
+	setStatus("检查最新版并下载中...")
+	checkProgress(0, "检查最新版并下载中...")
+	updateDownloadUI(downloadSnapshot{written: 5 << 20, total: 20 << 20, active: 1})
+	checkProgress(25, "下载 25% · 5.00 / 20.00 MiB")
+	finishOperationUI(nil, "")
+	checkProgress(100, "完成")
+	network.failed, network.skipped = 0, 0
+	updateNetworkCheckUI(network)
+	finishOperationUI(nil, network.finalStatus(nil))
+	checkProgress(100, "网络检测通过 8/8")
+	setProgress(0)
+	notStarted := networkCheckProgress{total: networkCheckTotal()}
+	finishOperationUI(probeErr, notStarted.finalStatus(probeErr))
+	checkProgress(0, "失败 - 查看日志")
 	oldWorkflow := workflowSnapshot()
 	oldChoices := platformChoices
 	defer func() { workflowMu.Lock(); workflow = oldWorkflow; workflowMu.Unlock(); platformChoices = oldChoices }()

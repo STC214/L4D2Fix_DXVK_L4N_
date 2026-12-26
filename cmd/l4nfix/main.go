@@ -380,7 +380,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		if code == bnClicked {
 			switch id {
 			case idCheckNetwork:
-				go guarded("检测资源网络", runCheckNetwork)
+				go guardedNetworkCheck()
 			case idCheckUpdates:
 				go guarded("检查平台更新", runCheckUpdatesWithGuidance)
 			case idDownloadDXVKHistory:
@@ -694,6 +694,10 @@ func runUIWork(id uintptr) {
 }
 
 func guarded(name string, fn func() error) {
+	guardedWithStatus(name, fn, nil)
+}
+
+func guardedWithStatus(name string, fn func() error, finalStatus func(error) string) {
 	busyMu.Lock()
 	if busy {
 		busyMu.Unlock()
@@ -713,17 +717,33 @@ func guarded(name string, fn func() error) {
 	err := withPortableOperationLock(fn)
 	if err != nil {
 		appendLog("[error] " + err.Error())
-		setStatus("失败 - 查看日志")
 	} else {
-		setProgress(100)
 		appendLog("[done] " + name + "完成")
-		setStatus("完成")
 	}
+	var caption string
+	if finalStatus != nil {
+		caption = finalStatus(err)
+	}
+	finishOperationUI(err, caption)
 	busyMu.Lock()
 	busy = false
 	busyMu.Unlock()
 	setBusy(false)
 	refreshInstalledVersions()
+}
+
+func finishOperationUI(err error, caption string) {
+	if err == nil {
+		setProgress(100)
+	}
+	if caption == "" {
+		if err != nil {
+			caption = "失败 - 查看日志"
+		} else {
+			caption = "完成"
+		}
+	}
+	setStatus(caption)
 }
 
 func setBusy(v bool) {
