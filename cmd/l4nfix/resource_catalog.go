@@ -121,16 +121,43 @@ func hasLocalCatalogVersion(res string, r catalogResource) bool {
 }
 
 func downloadCatalogResource(ctx context.Context, client *http.Client, res string, r catalogResource) error {
+	return planCatalogDownload(ctx, res, r).run(ctx, client, res)
+}
+
+type catalogDownload struct {
+	resource catalogResource
+	skip     bool
+	err      error
+	transfer *downloadTransfer
+}
+
+func planCatalogDownload(ctx context.Context, res string, r catalogResource) catalogDownload {
+	d := catalogDownload{resource: r}
 	if err := validateCatalogResource(r); err != nil {
-		return err
+		d.err = err
+		return d
+	}
+	if err := ctx.Err(); err != nil {
+		d.err = err
+		return d
+	}
+	d.skip = hasLocalCatalogVersion(res, r)
+	d.err = ctx.Err()
+	if !d.skip && d.err == nil {
+		d.transfer = reserveDownload(ctx, r.Size)
+	}
+	return d
+}
+
+func (d catalogDownload) run(ctx context.Context, client *http.Client, res string) error {
+	if d.err != nil {
+		return d.err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if hasLocalCatalogVersion(res, r) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	r := d.resource
+	if d.skip {
 		appendLog("[history] 本地已有 " + r.Kind + " " + r.Version + "，跳过下载")
 		return nil
 	}
@@ -159,7 +186,7 @@ func downloadCatalogResource(ctx context.Context, client *http.Client, res strin
 		f.Close()
 		return fmt.Errorf("历史资源 HTTP %d", resp.StatusCode)
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, r.Size+1))
+	n, copyErr := d.transfer.copy(f, io.LimitReader(resp.Body, r.Size+1))
 	resp.Body.Close()
 	syncErr := f.Sync()
 	closeErr := f.Close()
@@ -200,12 +227,20 @@ func downloadCatalogResource(ctx context.Context, client *http.Client, res strin
 }
 
 func downloadEmbeddedHistory(ctx context.Context, client *http.Client, res string, rows []catalogResource) error {
-	var failures []error
+	plan := make([]catalogDownload, 0, len(rows))
 	for _, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		plan = append(plan, planCatalogDownload(ctx, res, r))
+	}
+	var failures []error
+	for _, d := range plan {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		if err := downloadCatalogResource(ctx, client, res, r); err != nil {
+		if err := d.run(ctx, client, res); err != nil {
+			r := d.resource
 			failures = append(failures, fmt.Errorf("%s %s: %w", r.Kind, r.Version, err))
 			appendLog("[history] 下载失败，保留已有版本: " + err.Error())
 		}

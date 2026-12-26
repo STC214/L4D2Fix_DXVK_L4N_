@@ -120,51 +120,74 @@ func parseVDF(text string) ([]vdfNode, error) {
 	return nodes, err
 }
 
-func setAppLaunchOptionsInText(text, options string) (string, error) {
+func steamLaunchNodes(text string) (apps vdfNode, game, field *vdfNode, err error) {
 	nodes, err := parseVDF(text)
 	if err != nil {
-		return "", err
+		return apps, nil, nil, err
 	}
-	apps, err := steamLaunchAppsBlock(nodes)
+	apps, err = steamLaunchAppsBlock(nodes)
+	if err != nil {
+		return apps, nil, nil, err
+	}
+	for i := range apps.children {
+		n := &apps.children[i]
+		if n.key.value == "550" {
+			if game != nil || !n.block {
+				return apps, nil, nil, fmt.Errorf("duplicate or invalid AppID 550")
+			}
+			game = n
+		}
+	}
+	if game == nil {
+		return apps, nil, nil, nil
+	}
+	for i := range game.children {
+		n := &game.children[i]
+		if strings.EqualFold(n.key.value, "LaunchOptions") {
+			if field != nil || n.block {
+				return apps, nil, nil, fmt.Errorf("duplicate or invalid LaunchOptions")
+			}
+			field = n
+		}
+	}
+	return apps, game, field, nil
+}
+
+func setAppLaunchOptionsInText(text, options string) (string, error) {
+	apps, game, field, err := steamLaunchNodes(text)
 	if err != nil {
 		return "", err
 	}
 	escaped := strconv.Quote(options)
-	var games []vdfNode
-	for _, n := range apps.children {
-		if n.key.value == "550" {
-			games = append(games, n)
-		}
-	}
-	if len(games) > 1 {
-		return "", fmt.Errorf("duplicate AppID 550")
-	}
-	if len(games) == 0 {
+	if game == nil {
 		insert := "\r\n\t\t\t\t\t\"550\"\r\n\t\t\t\t\t{\r\n\t\t\t\t\t\t\"LaunchOptions\"\t" + escaped + "\r\n\t\t\t\t\t}\r\n"
-		at := apps.close
-		return text[:at] + insert + text[at:], nil
+		return text[:apps.close] + insert + text[apps.close:], nil
 	}
-	game := games[0]
-	if !game.block {
-		return "", fmt.Errorf("AppID 550 is not a block")
-	}
-	var fields []vdfNode
-	for _, n := range game.children {
-		if strings.EqualFold(n.key.value, "LaunchOptions") {
-			fields = append(fields, n)
-		}
-	}
-	if len(fields) > 1 {
-		return "", fmt.Errorf("duplicate LaunchOptions")
-	}
-	if len(fields) == 1 {
-		f := fields[0]
-		if f.block {
-			return "", fmt.Errorf("LaunchOptions is not a string")
-		}
-		return text[:f.value.start] + escaped + text[f.value.end:], nil
+	if field != nil {
+		return text[:field.value.start] + escaped + text[field.value.end:], nil
 	}
 	return text[:game.close] + "\r\n\t\t\t\t\t\t\"LaunchOptions\"\t" + escaped + "\r\n" + text[game.close:], nil
+}
+
+func restoreSteamLaunchText(original, current, installed string) (string, error) {
+	_, _, field, err := steamLaunchNodes(current)
+	if err != nil {
+		return "", err
+	}
+	if field == nil || field.value.value != installed {
+		return current, nil // A later user edit (or removal) is not ours.
+	}
+	_, _, oldField, err := steamLaunchNodes(original)
+	if err != nil {
+		return "", err
+	}
+	if generated, err := setAppLaunchOptionsInText(original, installed); err == nil && generated == current {
+		return original, nil
+	}
+	if oldField == nil {
+		return current[:field.key.start] + current[field.key.end:field.value.start] + current[field.value.end:], nil
+	}
+	return current[:field.value.start] + original[oldField.value.start:oldField.value.end] + current[field.value.end:], nil
 }
 
 // apps also exists under WebStorage and other unrelated branches. Only the

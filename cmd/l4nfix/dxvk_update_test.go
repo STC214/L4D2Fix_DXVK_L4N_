@@ -76,21 +76,30 @@ func TestDXVKUpdateDownloadCacheRepairAndHistoricalVersions(t *testing.T) {
 	old := filepath.Join(res, "dxvk", "dxvk-2.7.1.zip")
 	testZip(t, old, dxvkFixture("old/x32/"))
 	oldHash, _ := fileHash(old)
-	r, e := checkDXVKUpdate(context.Background(), c, dxvkReleaseAPI, res)
+	var progress downloadSnapshot
+	check := func() (dxvkDownloadRecord, error) {
+		progress = downloadSnapshot{}
+		ctx := withDownloadProgress(context.Background(), func(s downloadSnapshot) { progress = s })
+		return checkDXVKUpdate(ctx, c, dxvkReleaseAPI, res)
+	}
+	r, e := check()
 	if e != nil {
 		t.Fatal(e)
 	}
 	if downloads != 1 || !strings.HasSuffix(r.Archive, ".tar.gz") {
 		t.Fatal(downloads, r)
 	}
+	if progress.total != int64(len(payload)) || progress.written != progress.total {
+		t.Fatal("DXVK progress", progress)
+	}
 	archive, e := dxvkCachedArchive(res, r)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = checkDXVKUpdate(context.Background(), c, dxvkReleaseAPI, res); e != nil {
+	if _, e = check(); e != nil {
 		t.Fatal(e)
 	}
-	if downloads != 1 {
+	if downloads != 1 || progress.total != 0 {
 		t.Fatal("valid cache downloaded again")
 	}
 	os.WriteFile(archive, []byte("broken"), 0644)

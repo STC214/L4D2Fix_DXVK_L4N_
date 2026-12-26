@@ -216,10 +216,14 @@ func packageVersion(kind, root string) string {
 	return ""
 }
 func downloadWorkshopResource(ctx context.Context, c *http.Client, res string, p workshopPlatform, d workshopDetail) (workshopResource, error) {
-	var record workshopResource
 	if e := validateWorkshopDetail(p, d); e != nil {
-		return record, e
+		return workshopResource{}, e
 	}
+	return downloadWorkshopPayload(ctx, c, res, p, d, reserveDownload(ctx, int64(d.Size)))
+}
+
+func downloadWorkshopPayload(ctx context.Context, c *http.Client, res string, p workshopPlatform, d workshopDetail, transfer *downloadTransfer) (workshopResource, error) {
+	var record workshopResource
 	dir := filepath.Join(res, p.Kind)
 	if e := pathguard.Within(filepath.Dir(res), filepath.Join(dir, "download.zip")); e != nil {
 		return record, e
@@ -248,7 +252,7 @@ func downloadWorkshopResource(ctx context.Context, c *http.Client, res string, p
 		f.Close()
 		return record, fmt.Errorf("%s 下载 HTTP %d", p.Name, resp.StatusCode)
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, int64(d.Size)+1))
+	n, copyErr := transfer.copy(f, io.LimitReader(resp.Body, int64(d.Size)+1))
 	resp.Body.Close()
 	syncErr := f.Sync()
 	closeErr := f.Close()
@@ -320,6 +324,13 @@ func checkWorkshopPlatforms(ctx context.Context, c *http.Client, endpoint, res s
 		return fmt.Errorf("更新记录损坏: %w", e)
 	}
 	var failures []string
+	type platformUpdate struct {
+		platform workshopPlatform
+		detail   workshopDetail
+		cached   workshopResource
+		download *downloadTransfer
+	}
+	var plan []platformUpdate
 	for _, p := range platforms {
 		var d workshopDetail
 		count := 0
@@ -337,22 +348,30 @@ func checkWorkshopPlatforms(ctx context.Context, c *http.Client, endpoint, res s
 			failures = append(failures, e.Error())
 			continue
 		}
-		var ready workshopResource
-		found := false
+		update := platformUpdate{platform: p, detail: d}
 		for _, r := range idx.Resources {
 			if r.Platform == p.Kind && r.Detail.Content == d.Content && r.Detail.Updated == d.Updated && r.Detail.Size == d.Size {
 				if _, err := verifiedWorkshopArchive(res, r); err == nil {
-					ready = r
-					ready.Detail = d
-					ready.Checked = time.Now().UTC().Format(time.RFC3339)
-					found = true
+					update.cached = r
+					update.cached.Detail = d
+					update.cached.Checked = time.Now().UTC().Format(time.RFC3339)
 					break
 				}
 			}
 		}
-		if !found {
+		if update.cached.Archive == "" {
+			update.download = reserveDownload(ctx, int64(d.Size))
+		}
+		plan = append(plan, update)
+	}
+	for _, u := range plan {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p, d, ready := u.platform, u.detail, u.cached
+		if ready.Archive == "" {
 			appendLog("[update] 发现更新或缺少有效本地资源，下载 " + p.Name)
-			ready, e = downloadWorkshopResource(ctx, c, res, p, d)
+			ready, e = downloadWorkshopPayload(ctx, c, res, p, d, u.download)
 			if e != nil {
 				failures = append(failures, p.Name+": "+e.Error())
 				continue

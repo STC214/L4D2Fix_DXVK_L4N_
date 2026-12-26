@@ -185,8 +185,8 @@ L4N_Go_Win32_Portable/
     dxvk/
       dxvk-2.3/
       dxvk-2.7.1/
-    addons_backup/              # 运行“备份MOD”后生成
-    display_settings_backup/    # 运行“备份MOD”后生成
+    addons_backup/              # 同批保存 MOD 和显示设置
+    display_settings_backup/    # 仅兼容旧版独立显示设置备份
 ```
 
 运行后的备份和记录会写到：

@@ -87,13 +87,14 @@ func runCheckUpdates() (result error) {
 	}
 	res := resourceRoot(root)
 	steam, github := workshopClient(), dxvkReleaseClient()
+	progressCtx := withDownloadProgress(context.Background(), updateDownloadUI)
 	l4n := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		ctx, cancel := context.WithTimeout(progressCtx, 30*time.Minute)
 		defer cancel()
 		return checkL4NUpdates(ctx, steam, github, workshopAPI, l4nReleaseAPI, res)
 	}
 	workshop := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Minute)
+		ctx, cancel := context.WithTimeout(progressCtx, 16*time.Minute)
 		defer cancel()
 		var skeeto workshopResource
 		err := checkWorkshopPlatforms(ctx, steam, workshopAPI, res, workshopPlatforms[1:], func(r workshopResource) {
@@ -109,7 +110,7 @@ func runCheckUpdates() (result error) {
 		return err
 	}
 	dxvk := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+		ctx, cancel := context.WithTimeout(progressCtx, 6*time.Minute)
 		defer cancel()
 		_, err := checkDXVKUpdate(ctx, github, dxvkReleaseAPI, res)
 		return err
@@ -123,7 +124,7 @@ func runDownloadDXVKHistory() error {
 		return err
 	}
 	defer invokeUI(loadDxvkOptionsIntoCombo)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(withDownloadProgress(context.Background(), updateDownloadUI), 30*time.Minute)
 	defer cancel()
 	var history []catalogResource
 	for _, r := range embeddedResourceCatalog.History {

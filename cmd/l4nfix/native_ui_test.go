@@ -66,6 +66,21 @@ func TestNativeHiddenUIReadOnly(t *testing.T) {
 	if path := os.Getenv("L4N_UI_CAPTURE_PATH"); path != "" {
 		captureNativeTestWindow(t, hwnd, path)
 	}
+	updateDownloadUI(downloadSnapshot{written: 30 << 20, total: 100 << 20, active: 2})
+	peekMessage := user32.NewProc("PeekMessageW")
+	for {
+		var m msg
+		ok, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&m)), hwnd, wmAppInvoke, wmAppInvoke, 1)
+		if ok == 0 {
+			break
+		}
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+	const pbmGetPos = 0x0400 + 8
+	if position, _, _ := procSendMessageW.Call(progress, pbmGetPos, 0, 0); position != 30 ||
+		readText(statusCtl) != "下载 30% · 30.00 / 100.00 MiB" {
+		t.Fatalf("section 5 download progress = %d, %q", position, readText(statusCtl))
+	}
 	oldWorkflow := workflowSnapshot()
 	oldChoices := platformChoices
 	defer func() { workflowMu.Lock(); workflow = oldWorkflow; workflowMu.Unlock(); platformChoices = oldChoices }()

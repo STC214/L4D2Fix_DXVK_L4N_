@@ -259,13 +259,19 @@ func checkL4NUpdates(ctx context.Context, steam, github *http.Client, steamAPI, 
 	}
 	plan := planL4NDownloads(local, rows)
 	appendLog(fmt.Sprintf("[l4n] 本地有效版本 %d 个，本次待下载 %d 个（同版本去重）", len(local), len(plan)))
-	for _, r := range plan {
+	downloads := make([]catalogDownload, len(plan))
+	for i, r := range plan {
+		if r.URL != "" {
+			downloads[i] = planCatalogDownload(ctx, res, r)
+		}
+	}
+	for i, r := range plan {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
 		var err error
 		if r.URL != "" {
-			err = downloadCatalogResource(ctx, github, res, r)
+			err = downloads[i].run(ctx, github, res)
 		} else {
 			target := filepath.Join(res, filepath.FromSlash(r.Archive))
 			if err = pathguard.Within(res, target); err == nil {

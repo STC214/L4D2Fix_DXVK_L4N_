@@ -246,6 +246,7 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 			return local, nil
 		}
 	}
+	transfer := reserveDownload(ctx, asset.Size)
 	appendLog("[update] 发现 DXVK 更新或本地缓存缺失/损坏，下载 " + release.Tag)
 	dir := filepath.Join(res, "dxvk")
 	target := filepath.Join(dir, asset.Name)
@@ -272,7 +273,7 @@ func checkDXVKUpdate(ctx context.Context, c *http.Client, endpoint, res string) 
 		f.Close()
 		return record, fmt.Errorf("DXVK 下载 HTTP %d", resp.StatusCode)
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, asset.Size+1))
+	n, copyErr := transfer.copy(f, io.LimitReader(resp.Body, asset.Size+1))
 	resp.Body.Close()
 	syncErr := f.Sync()
 	closeErr := f.Close()

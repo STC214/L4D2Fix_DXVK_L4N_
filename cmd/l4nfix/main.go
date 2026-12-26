@@ -266,10 +266,11 @@ type fileEntry struct {
 }
 
 type steamEntry struct {
-	Target       string `json:"target"`
-	Existed      bool   `json:"existed"`
-	Backup       string `json:"backup"`
-	BackupSHA256 string `json:"backupSHA256,omitempty"`
+	Target         string  `json:"target"`
+	Existed        bool    `json:"existed"`
+	Backup         string  `json:"backup"`
+	BackupSHA256   string  `json:"backupSHA256,omitempty"`
+	AppliedOptions *string `json:"appliedOptions,omitempty"`
 }
 
 type dxvkOption struct {
@@ -1010,6 +1011,10 @@ func restoreFromBackup(backupRoot string) error {
 	if err := validateOriginalBackups(&man); err != nil {
 		return err
 	}
+	steamEdits, err := planSteamRestore(&man)
+	if err != nil {
+		return err
+	}
 	// Validate all editable navigation blocks before restoring/removing any
 	// platform file; malformed user edits must not leave a partial cleanup.
 	for _, entry := range man.Files {
@@ -1065,18 +1070,12 @@ func restoreFromBackup(backupRoot string) error {
 		}
 		setProgress(15 + i*55/max(1, len(man.Files)))
 	}
-	for _, e := range man.SteamConfigs {
-		if e.Existed && exists(e.Backup) {
-			if err := copyFile(e.Backup, e.Target); err != nil {
-				restoreErrs = append(restoreErrs, err.Error())
-				appendLog("[steam] " + err.Error())
-			} else {
-				appendLog("[steam] restored: " + e.Target)
-			}
-		} else if e.Existed {
-			msg := "missing Steam config backup: " + e.Target
-			restoreErrs = append(restoreErrs, msg)
-			appendLog("[steam] " + msg)
+	for _, edit := range steamEdits {
+		if err := edit.apply(); err != nil {
+			restoreErrs = append(restoreErrs, err.Error())
+			appendLog("[steam] " + err.Error())
+		} else {
+			appendLog("[steam] restored: " + edit.path)
 		}
 	}
 	setProgress(85)
@@ -1131,7 +1130,7 @@ func copyPatchFiles(man *manifest, backupRoot, gameRoot string, files []patchFil
 		if err != nil || rel == "" {
 			return fmt.Errorf("补丁目标路径无效: %s", f.Rel)
 		}
-		if err := pathguard.Within(gameRoot, filepath.Join(gameRoot, rel)); err != nil {
+		if err := pathguard.FileTarget(gameRoot, filepath.Join(gameRoot, rel)); err != nil {
 			return err
 		}
 	}
@@ -1259,7 +1258,7 @@ func copyWithBackup(man *manifest, backupRoot, gameRoot, src, dst string) error 
 	if err := validateManifestBackupPaths(man, backupRoot); err != nil {
 		return err
 	}
-	if err := pathguard.Within(gameRoot, dst); err != nil {
+	if err := pathguard.FileTarget(gameRoot, dst); err != nil {
 		return err
 	}
 	if err := validateManifestTargets(man); err != nil {
@@ -1379,7 +1378,7 @@ func setSteamLaunchOptionsForRoots(man *manifest, backupRoot, options string, ro
 				return nil
 			}
 			if newText != old {
-				if err := backupSteamConfig(man, backupRoot, path); err != nil {
+				if err := backupSteamConfig(man, backupRoot, path, options); err != nil {
 					failures = append(failures, path+": "+err.Error())
 					appendLog("[steam] backup failed: " + err.Error())
 					return nil
@@ -1409,10 +1408,11 @@ func setSteamLaunchOptionsForRoots(man *manifest, backupRoot, options string, ro
 	return nil
 }
 
-func backupSteamConfig(man *manifest, backupRoot, path string) error {
-	for _, e := range man.SteamConfigs {
+func backupSteamConfig(man *manifest, backupRoot, path, options string) error {
+	for i, e := range man.SteamConfigs {
 		if strings.EqualFold(clean(e.Target), clean(path)) {
-			return nil
+			man.SteamConfigs[i].AppliedOptions = &options
+			return saveManifest(man, backupRoot)
 		}
 	}
 	name := strings.NewReplacer(":", "_", "\\", "_", "/", "_").Replace(clean(path))
@@ -1424,7 +1424,7 @@ func backupSteamConfig(man *manifest, backupRoot, path string) error {
 	if err != nil {
 		return err
 	}
-	man.SteamConfigs = append(man.SteamConfigs, steamEntry{Target: path, Existed: true, Backup: backup, BackupSHA256: hash})
+	man.SteamConfigs = append(man.SteamConfigs, steamEntry{Target: path, Existed: true, Backup: backup, BackupSHA256: hash, AppliedOptions: &options})
 	return saveManifest(man, backupRoot)
 }
 
@@ -1794,7 +1794,7 @@ func validateManifestTargets(m *manifest) error {
 	}
 	seen := map[string]bool{}
 	for _, e := range m.Files {
-		if err := pathguard.Within(m.GameRoot, e.Target); err != nil {
+		if err := pathguard.FileTarget(m.GameRoot, e.Target); err != nil {
 			return err
 		}
 		key := strings.ToLower(clean(e.Target))
@@ -1894,12 +1894,22 @@ func copyDirContentsSkipping(srcRoot, dstRoot string, progressStart, progressSpa
 			return nil
 		}
 		dst := filepath.Join(dstRoot, rel)
-		if err := pathguard.Within(dstRoot, dst); err != nil {
-			return err
-		}
 		if d.IsDir() {
+			if err := pathguard.Within(dstRoot, dst); err != nil {
+				return err
+			}
+			info, err := os.Lstat(dst)
+			if err == nil && !info.IsDir() {
+				return fmt.Errorf("copy target is not a directory: %s", dst)
+			}
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
 			dirs = append(dirs, dst)
 			return nil
+		}
+		if err := pathguard.FileTarget(dstRoot, dst); err != nil {
+			return err
 		}
 		files = append(files, path)
 		return nil

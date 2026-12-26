@@ -38,7 +38,8 @@ func Within(root, path string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
 		if os.IsNotExist(err) {
@@ -50,6 +51,28 @@ func Within(root, path string) error {
 		if Linked(info) {
 			return fmt.Errorf("linked target component: %s", current)
 		}
+		if i+1 < len(parts) && !info.IsDir() {
+			return fmt.Errorf("target parent is not a directory: %s", current)
+		}
+	}
+	return nil
+}
+
+// FileTarget allows an absent target but rejects an existing directory or
+// other non-file before a batch starts replacing or removing any files.
+func FileTarget(root, path string) error {
+	if err := Within(root, path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if Linked(info) || !info.Mode().IsRegular() {
+		return fmt.Errorf("target is not a regular file: %s", path)
 	}
 	return nil
 }

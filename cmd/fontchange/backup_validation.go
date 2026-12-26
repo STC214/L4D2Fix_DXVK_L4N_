@@ -29,7 +29,7 @@ func validateFontManifest(m *fontManifest, gameRoot, backupRoot string) error {
 	}
 	seen := map[string]bool{}
 	for _, e := range m.Files {
-		if err := pathguard.Within(gameRoot, e.Target); err != nil {
+		if err := pathguard.FileTarget(gameRoot, e.Target); err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(gameRoot, e.Target)

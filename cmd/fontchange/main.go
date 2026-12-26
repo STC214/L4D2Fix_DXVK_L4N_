@@ -1309,7 +1309,7 @@ func copyDirContentsWithManifest(man *fontManifest, backupRoot, srcRoot, dstRoot
 		return err
 	}
 	for _, rel := range files {
-		if err := pathguard.Within(dstRoot, filepath.Join(dstRoot, rel)); err != nil {
+		if err := pathguard.FileTarget(dstRoot, filepath.Join(dstRoot, rel)); err != nil {
 			return err
 		}
 	}
@@ -1333,7 +1333,7 @@ func copyDirContentsWithManifest(man *fontManifest, backupRoot, srcRoot, dstRoot
 }
 
 func copyWithFontBackup(man *fontManifest, backupRoot, gameRoot, src, dst string) error {
-	if err := pathguard.Within(gameRoot, dst); err != nil {
+	if err := pathguard.FileTarget(gameRoot, dst); err != nil {
 		return err
 	}
 	relCheck, err := filepath.Rel(gameRoot, dst)

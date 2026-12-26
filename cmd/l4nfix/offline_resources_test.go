@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +65,38 @@ func TestHistoryDownloadAtomicRestartReuseAndManualCopy(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatal("equivalent manually imported version downloaded again")
+	}
+}
+
+func TestHistoryProgressPlansOnlyMissingDownloads(t *testing.T) {
+	res := t.TempDir()
+	payloads := map[string][]byte{}
+	var rows []catalogResource
+	for _, v := range []string{"2.51.0", "2.50.0", "2.49.0"} {
+		payload := l4nPayload(t, v)
+		a := l4nReleaseFixture(v, payload).Assets[0]
+		rows = append(rows, catalogResource{Kind: "l4n", Version: v, Archive: "l4n/" + a.Name,
+			URL: a.URL, Size: a.Size, SHA256: strings.TrimPrefix(a.Digest, "sha256:")})
+		payloads[a.URL] = payload
+	}
+	cached := rows[0]
+	testFiles(t, res, map[string][]byte{cached.Archive: payloads[cached.URL]})
+	var progress downloadSnapshot
+	want := rows[1].Size + rows[2].Size
+	calls := 0
+	client := &http.Client{Transport: workshopTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if progress.total != want || req.URL.String() == cached.URL {
+			t.Fatal("wrong plan at start of history transfer", progress, want, req.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(payloads[req.URL.String()])), Header: make(http.Header)}, nil
+	})}
+	ctx := withDownloadProgress(context.Background(), func(s downloadSnapshot) { progress = s })
+	if err := downloadEmbeddedHistory(ctx, client, res, rows); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || progress.written != want || progress.active != 0 {
+		t.Fatal(calls, progress, want)
 	}
 }
 

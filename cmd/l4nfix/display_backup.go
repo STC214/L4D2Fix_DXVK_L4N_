@@ -21,10 +21,6 @@ type displayBackupRecord struct {
 }
 
 func backupDisplaySettings(gameRoot, resRoot string) error {
-	src := videoSettingsPath(gameRoot)
-	if err := pathguard.Within(gameRoot, src); err != nil {
-		return err
-	}
 	if err := os.MkdirAll(resRoot, 0755); err != nil {
 		return err
 	}
@@ -33,24 +29,8 @@ func backupDisplaySettings(gameRoot, resRoot string) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	record := displayBackupRecord{GameRoot: clean(gameRoot)}
-	if info, err := os.Stat(src); err == nil {
-		record.Present = true
-		record.Mode = uint32(info.Mode().Perm())
-		record.ModTime = info.ModTime().Format(time.RFC3339Nano)
-		dst := filepath.Join(stage, "video.txt")
-		if err := copyFile(src, dst); err != nil {
-			return err
-		}
-		record.SHA256, err = fileHash(dst)
-		if err != nil {
-			return err
-		}
-		current, err := fileHash(src)
-		if err != nil || current != record.SHA256 {
-			return fmt.Errorf("display settings changed during backup")
-		}
-	} else if !os.IsNotExist(err) {
+	record, err := stageDisplaySnapshot(gameRoot, filepath.Join(stage, "video.txt"))
+	if err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(record, "", "  ")
@@ -61,6 +41,33 @@ func backupDisplaySettings(gameRoot, resRoot string) error {
 		return err
 	}
 	return replaceDir(stage, filepath.Dir(displaySettingsBackupPath(resRoot)))
+}
+
+func stageDisplaySnapshot(gameRoot, dst string) (*displayBackupRecord, error) {
+	src := videoSettingsPath(gameRoot)
+	if err := pathguard.FileTarget(gameRoot, src); err != nil {
+		return nil, err
+	}
+	record := displayBackupRecord{GameRoot: clean(gameRoot)}
+	if info, err := os.Stat(src); err == nil {
+		record.Present = true
+		record.Mode = uint32(info.Mode().Perm())
+		record.ModTime = info.ModTime().Format(time.RFC3339Nano)
+		if err := copyFile(src, dst); err != nil {
+			return nil, err
+		}
+		record.SHA256, err = fileHash(dst)
+		if err != nil {
+			return nil, err
+		}
+		current, err := fileHash(src)
+		if err != nil || current != record.SHA256 {
+			return nil, fmt.Errorf("display settings changed during backup")
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return &record, nil
 }
 
 func checkedDisplayBackup(gameRoot, resRoot string) (*displayBackupRecord, error) {
@@ -81,29 +88,32 @@ func checkedDisplayBackup(gameRoot, resRoot string) (*displayBackupRecord, error
 	if err := json.Unmarshal(data, &record); err != nil {
 		return nil, err
 	}
+	return &record, validateDisplaySnapshot(gameRoot, resRoot, displaySettingsBackupPath(resRoot), &record)
+}
+
+func validateDisplaySnapshot(gameRoot, backupRoot, source string, record *displayBackupRecord) error {
 	if !strings.EqualFold(clean(record.GameRoot), clean(gameRoot)) {
-		return nil, fmt.Errorf("display backup belongs to another game: %s", record.GameRoot)
+		return fmt.Errorf("display backup belongs to another game: %s", record.GameRoot)
 	}
 	if record.Present {
-		if err := pathguard.Within(gameRoot, videoSettingsPath(gameRoot)); err != nil {
-			return nil, err
+		if err := pathguard.FileTarget(gameRoot, videoSettingsPath(gameRoot)); err != nil {
+			return err
 		}
 		if _, err := time.Parse(time.RFC3339Nano, record.ModTime); err != nil {
-			return nil, fmt.Errorf("invalid display backup timestamp: %w", err)
+			return fmt.Errorf("invalid display backup timestamp: %w", err)
 		}
-		src := displaySettingsBackupPath(resRoot)
-		if err := pathguard.Within(resRoot, src); err != nil {
-			return nil, err
+		if err := pathguard.FileTarget(backupRoot, source); err != nil {
+			return err
 		}
-		hash, err := fileHash(src)
+		hash, err := fileHash(source)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if record.SHA256 == "" || !strings.EqualFold(hash, record.SHA256) {
-			return nil, fmt.Errorf("display backup hash mismatch")
+			return fmt.Errorf("display backup hash mismatch")
 		}
 	}
-	return &record, nil
+	return nil
 }
 
 func restoreDisplaySettings(gameRoot, resRoot string) error {
@@ -111,14 +121,18 @@ func restoreDisplaySettings(gameRoot, resRoot string) error {
 	if err != nil {
 		return err
 	}
+	return applyDisplaySnapshot(gameRoot, displaySettingsBackupPath(resRoot), record)
+}
+
+func applyDisplaySnapshot(gameRoot, source string, record *displayBackupRecord) error {
 	if record == nil || !record.Present {
 		return nil
 	}
 	dst := videoSettingsPath(gameRoot)
-	if err := pathguard.Within(gameRoot, dst); err != nil {
+	if err := pathguard.FileTarget(gameRoot, dst); err != nil {
 		return err
 	}
-	if err := copyFile(displaySettingsBackupPath(resRoot), dst); err != nil {
+	if err := copyFile(source, dst); err != nil {
 		return err
 	}
 	if err := os.Chmod(dst, os.FileMode(record.Mode)); err != nil {

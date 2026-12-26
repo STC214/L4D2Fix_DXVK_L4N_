@@ -364,7 +364,7 @@ func deployPlatformLocked(exeRoot, res, game, kind, version string) (err error) 
 		if manifestHasFile(base, filepath.Join(game, f.Rel)) {
 			return fmt.Errorf("平台与基础部署目标重叠: %s", f.Rel)
 		}
-		if e = pathguard.Within(game, filepath.Join(game, f.Rel)); e != nil {
+		if e = pathguard.FileTarget(game, filepath.Join(game, f.Rel)); e != nil {
 			return e
 		}
 	}

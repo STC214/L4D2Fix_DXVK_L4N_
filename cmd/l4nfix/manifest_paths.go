@@ -33,7 +33,7 @@ func validateManifestBackupPaths(m *manifest, backupRoot string) error {
 		if !strings.EqualFold(filepath.Base(userdata), "userdata") {
 			return fmt.Errorf("Steam config target not in userdata: %s", e.Target)
 		}
-		if err := pathguard.Within(userdata, e.Target); err != nil {
+		if err := pathguard.FileTarget(userdata, e.Target); err != nil {
 			return err
 		}
 		key := strings.ToLower(clean(e.Target))

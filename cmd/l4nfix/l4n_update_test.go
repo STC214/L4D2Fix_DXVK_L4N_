@@ -97,8 +97,17 @@ func TestL4NDualSourceSteamFirstDedupeAndRestart(t *testing.T) {
 		return base.RoundTrip(r)
 	})
 	for i := 0; i < 2; i++ {
-		if e := checkL4NUpdates(context.Background(), c, c, workshopAPI, l4nReleaseAPI, res); e != nil {
+		var progress downloadSnapshot
+		ctx := withDownloadProgress(context.Background(), func(s downloadSnapshot) { progress = s })
+		if e := checkL4NUpdates(ctx, c, c, workshopAPI, l4nReleaseAPI, res); e != nil {
 			t.Fatal(e)
+		}
+		want := int64(len(payload) + len(older))
+		if i != 0 {
+			want = 0
+		}
+		if progress.total != want || progress.written != want {
+			t.Fatal("L4N probe or backup accounting", progress, want)
 		}
 	}
 	if downloads != 2 {

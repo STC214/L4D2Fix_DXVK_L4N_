@@ -104,14 +104,18 @@ def main():
     records = json.loads((SOURCES / 'sources.json').read_text(encoding='utf-8'))
     current = DOCUMENT.read_text(encoding='utf-8')
     assert current.splitlines()[0] == '如果检查更新功能未正常工作，则请自备魔法使用。'
-    assert current.count(MARKER) <= 1 and current.count(END) <= 1, 'Duplicate appendix'
-    expected = appendix(records)
+    assert current.count(MARKER) == current.count(END) <= 1, 'Unpaired or duplicate appendix markers'
+    expected = appendix(records).rstrip('\n')
+    start = current.find(MARKER)
+    stop = current.find(END)
+    assert start == -1 or stop > start, 'Appendix markers are reversed'
+    stop += len(END)
     if args.check:
-        assert MARKER in current and current[current.index(MARKER):] == expected, 'Appendix does not match source snapshots'
+        assert start != -1 and current[start:stop] == expected, 'Appendix does not match source snapshots'
         print('PASS: 2 complete descriptions; source hashes, wording, original links, formatting and first line verified.')
     else:
-        prefix = current.split(MARKER, 1)[0].rstrip()
-        DOCUMENT.write_text(prefix + '\n\n' + expected, encoding='utf-8', newline='\n')
+        updated = current[:start] + expected + current[stop:] if start != -1 else current.rstrip() + '\n\n' + expected + '\n'
+        DOCUMENT.write_text(updated, encoding='utf-8', newline='\n')
         print('Appended two complete local description snapshots; prose preserved, BBCode formatted.')
 
 

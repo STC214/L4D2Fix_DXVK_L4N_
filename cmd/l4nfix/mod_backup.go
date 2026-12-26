@@ -12,14 +12,16 @@ import (
 )
 
 const modBackupMetadata = ".l4n-mod-backup.json"
+const modBackupDisplay = ".l4n-mod-video.txt"
 
 type modBackupFile struct {
 	Relative string `json:"relative"`
 	SHA256   string `json:"sha256"`
 }
 type modBackupRecord struct {
-	GameRoot string          `json:"gameRoot"`
-	Files    []modBackupFile `json:"files"`
+	GameRoot string               `json:"gameRoot"`
+	Files    []modBackupFile      `json:"files"`
+	Display  *displayBackupRecord `json:"display,omitempty"`
 }
 
 func backupModsAt(gameRoot, resRoot string) error {
@@ -27,10 +29,12 @@ func backupModsAt(gameRoot, resRoot string) error {
 	if err := pathguard.Within(gameRoot, addons); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(addons, modBackupMetadata)); err == nil {
-		return fmt.Errorf("reserved backup metadata name in addons")
-	} else if !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{modBackupMetadata, modBackupDisplay} {
+		if _, err := os.Lstat(filepath.Join(addons, name)); err == nil {
+			return fmt.Errorf("reserved backup metadata name in addons: %s", name)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
 	}
 	if err := os.MkdirAll(resRoot, 0755); err != nil {
 		return err
@@ -69,6 +73,12 @@ func backupModsAt(gameRoot, resRoot string) error {
 	if err != nil {
 		return err
 	}
+	// Commit the MODs and display settings as one generation. A failed
+	// display snapshot must not replace a previously complete backup.
+	record.Display, err = stageDisplaySnapshot(gameRoot, filepath.Join(stage, modBackupDisplay))
+	if err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
@@ -78,9 +88,6 @@ func backupModsAt(gameRoot, resRoot string) error {
 	}
 	if err := replaceDir(stage, filepath.Join(resRoot, modBackupDirName)); err != nil {
 		return err
-	}
-	if err := backupDisplaySettings(gameRoot, resRoot); err != nil {
-		return fmt.Errorf("MOD backup saved; display backup incomplete: %w", err)
 	}
 	return nil
 }
@@ -102,6 +109,24 @@ func restoreModsAt(gameRoot, resRoot string) error {
 	if !strings.EqualFold(clean(record.GameRoot), clean(gameRoot)) {
 		return fmt.Errorf("MOD backup belongs to another game: %s", record.GameRoot)
 	}
+	skip := map[string]bool{modBackupMetadata: true}
+	displayFile := displaySettingsBackupPath(resRoot)
+	display := record.Display
+	if display != nil {
+		displayFile = filepath.Join(backup, modBackupDisplay)
+		if err := validateDisplaySnapshot(gameRoot, backup, displayFile, display); err != nil {
+			return err
+		}
+		if display.Present {
+			skip[modBackupDisplay] = true
+		}
+	} else {
+		// Existing backups stored their display snapshot alongside addons_backup.
+		display, err = checkedDisplayBackup(gameRoot, resRoot)
+		if err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	addons := filepath.Join(gameRoot, "left4dead2", "addons")
 	if err := pathguard.Within(gameRoot, addons); err != nil {
@@ -109,7 +134,8 @@ func restoreModsAt(gameRoot, resRoot string) error {
 	}
 	for _, file := range record.Files {
 		rel, err := packageRelative(file.Relative)
-		if err != nil || rel == "" || strings.EqualFold(rel, modBackupMetadata) {
+		if err != nil || rel == "" || strings.EqualFold(rel, modBackupMetadata) ||
+			(record.Display != nil && strings.EqualFold(rel, modBackupDisplay)) {
 			return fmt.Errorf("invalid MOD backup path")
 		}
 		key := strings.ToLower(rel)
@@ -121,7 +147,7 @@ func restoreModsAt(gameRoot, resRoot string) error {
 		if err := pathguard.Within(resRoot, src); err != nil {
 			return err
 		}
-		if err := pathguard.Within(gameRoot, filepath.Join(addons, rel)); err != nil {
+		if err := pathguard.FileTarget(gameRoot, filepath.Join(addons, rel)); err != nil {
 			return err
 		}
 		hash, err := fileHash(src)
@@ -150,7 +176,7 @@ func restoreModsAt(gameRoot, resRoot string) error {
 		if err != nil {
 			return err
 		}
-		if rel != modBackupMetadata && !seen[strings.ToLower(rel)] {
+		if !skip[rel] && !seen[strings.ToLower(rel)] {
 			return fmt.Errorf("unrecorded MOD backup file: %s", rel)
 		}
 		return nil
@@ -158,13 +184,10 @@ func restoreModsAt(gameRoot, resRoot string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := checkedDisplayBackup(gameRoot, resRoot); err != nil {
+	if err := copyDirContentsSkipping(backup, addons, 10, 75, skip); err != nil {
 		return err
 	}
-	if err := copyDirContentsSkipping(backup, addons, 10, 75, map[string]bool{modBackupMetadata: true}); err != nil {
-		return err
-	}
-	if err := restoreDisplaySettings(gameRoot, resRoot); err != nil {
+	if err := applyDisplaySnapshot(gameRoot, displayFile, display); err != nil {
 		return fmt.Errorf("MOD restored; display restore incomplete: %w", err)
 	}
 	return nil

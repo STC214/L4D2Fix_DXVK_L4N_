@@ -1,13 +1,5 @@
 ﻿param([switch]$SkipBuild)
 $ErrorActionPreference='Stop'
-function Test-ExcludedResourcePath([string]$Relative) {
- $excluded=@('.package_tmp','.l4n_auto_backup','.platform_auto_backup','platform_cleanup_backups','manual_cleanup_backups','addons_backup','display_settings_backup','.l4d2_font_change_backup','config_backups','addons_backup.tmp','addons_backup.old')
- foreach($segment in ($Relative -split '[\\/]')) {
-  if($segment -eq '.l4n-workshop-cache'){return $true}
-  if($excluded -contains $segment -or $segment -like '.mods-backup-*' -or $segment -like '.display-backup-*' -or $segment -like '.replace-old-*' -or $segment -like '.pending-*' -or $segment -like '.copy-*.tmp' -or $segment -like '.write-*.tmp') { return $true }
- }
- return $false
-}
 $project=Split-Path -Parent $PSScriptRoot
 $portable=Join-Path $project 'L4N_Go_Win32_Portable'
 & (Join-Path $PSScriptRoot 'verify-offline-resources.ps1')
@@ -15,6 +7,13 @@ $catalog=Get-Content -LiteralPath (Join-Path $project 'cmd/l4nfix/resource_catal
 $modSeed=Get-Content -LiteralPath (Join-Path $project 'cmd/l4nfix/bundled_skeeto_mods.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $allowedCore=@($catalog.bundled | ForEach-Object {$_.archive.Replace('\','/')})
 $allowedMods=@($modSeed.mods | ForEach-Object {$_.archive.Replace('\','/')})
+# A user's portable resources may contain caches, backups and arbitrary notes.
+# Publish only catalog payloads and the canonical bundled support files.
+$allowedSupport=@(
+ 'VC_redist.x86.exe','VC_redist.x64.exe','启动项指令【四】.txt','验证指令【六】.txt',
+ 'Font_change/dinput8.dll','Font_change/FontMod.yaml',
+ 'tools/Everything/es.exe','tools/Everything/everything.exe','tools/Everything/Everything.lng','tools/Everything/README.txt'
+)
 if(-not $SkipBuild){& (Join-Path $PSScriptRoot 'build.ps1');if($LASTEXITCODE -ne 0){throw 'Build failed'}}
 $metadata=& go version -m (Join-Path $portable 'L4N_Go_Win32.exe')
 if($LASTEXITCODE -ne 0){throw 'EXE metadata read failed'}
@@ -35,16 +34,22 @@ try{
  foreach($guide in @('手动残留清理与文件结构.md','平台文件结构清理清单.json')){Copy-Item -LiteralPath (Join-Path (Join-Path $project 'docs') $guide) -Destination (Join-Path $target $guide)}
  Copy-Item -LiteralPath (Join-Path $project 'docs/third-party-licenses') -Destination (Join-Path $target 'licenses') -Recurse
  $source=Join-Path $portable 'resources'
- foreach($f in Get-ChildItem -LiteralPath $source -Recurse -File){
-  $relative=$f.FullName.Substring($source.Length+1)
-  if(Test-ExcludedResourcePath $relative){continue}
-  $normalized=$relative.Replace('\','/')
-  $kind=($normalized -split '/')[0]
-  if($kind -in @('l4n','dxvk','skeeto','evolved') -and $normalized -notin $allowedCore){continue}
-  if($kind -eq 'skeeto_mods' -and $normalized -notin $allowedMods){continue}
+ $boundary=[IO.Path]::GetFullPath($source).TrimEnd('\')+'\'
+ foreach($relative in ($allowedCore + $allowedMods + $allowedSupport | Sort-Object -Unique)){
+  $path=[IO.Path]::GetFullPath((Join-Path $source $relative))
+  if(-not $path.StartsWith($boundary,[StringComparison]::OrdinalIgnoreCase)){throw "Unexpected package resource path: $relative"}
+  if(-not (Test-Path -LiteralPath $path -PathType Leaf)){
+   if($relative -in $allowedCore -or $relative -in $allowedMods){throw "Verified offline resource disappeared: $relative"}
+   continue
+  }
+  $cursor=$path
+  while($cursor -and $cursor.Length -ge $boundary.TrimEnd('\').Length){
+   if((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Package resource is linked: $relative"}
+   $cursor=[IO.Path]::GetDirectoryName($cursor)
+  }
   $dest=Join-Path (Join-Path $target 'resources') $relative
   New-Item -ItemType Directory (Split-Path $dest) -Force | Out-Null
-  Copy-Item -LiteralPath $f.FullName -Destination $dest
+  Copy-Item -LiteralPath $path -Destination $dest
  }
  Copy-Item -LiteralPath (Join-Path $project 'cmd/l4nfix/bundled_workshop_index.json') -Destination (Join-Path $target 'resources/workshop-index.json') -Force
  Copy-Item -LiteralPath (Join-Path $project 'cmd/l4nfix/bundled_skeeto_mods.json') -Destination (Join-Path $target 'resources/skeeto-mods.json') -Force

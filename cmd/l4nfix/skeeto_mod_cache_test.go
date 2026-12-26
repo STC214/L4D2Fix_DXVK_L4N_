@@ -91,9 +91,29 @@ func TestSkeetoModCacheUpdateReusesPlatformAndRepairsAssets(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), Header: make(http.Header)}, nil
 	})}
+	// Force the core VPK to be copied from the already checked ZIP while the
+	// preset uses HTTP; only the latter should count toward download progress.
+	cache, e := readSkeetoModIndex(res)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, r := range cache.Mods {
+		if r.Detail.ID == skeeto.Detail.ID {
+			testFiles(t, res, map[string][]byte{r.Archive: []byte("bad")})
+		}
+	}
 	for i := 0; i < 2; i++ {
-		if e := prepareSkeetoModCache(context.Background(), client, workshopAPI, res, skeeto); e != nil {
+		var progress downloadSnapshot
+		ctx := withDownloadProgress(context.Background(), func(s downloadSnapshot) { progress = s })
+		if e := prepareSkeetoModCache(ctx, client, workshopAPI, res, skeeto); e != nil {
 			t.Fatal(e)
+		}
+		want := int64(len(asset))
+		if i != 0 {
+			want = 0
+		}
+		if progress.total != want || progress.written != want {
+			t.Fatal("Skeeto preset or local copy accounting", progress, want)
 		}
 	}
 	if downloads != 1 {

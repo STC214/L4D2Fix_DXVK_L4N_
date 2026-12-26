@@ -85,8 +85,16 @@ func TestWorkshopUpdateDownloadCacheAndRepair(t *testing.T) {
 	res := t.TempDir()
 	client, count := workshopTestClient(t, nil, "")
 	var ready []workshopResource
+	var progress, firstActive downloadSnapshot
 	run := func() error {
-		return checkWorkshopUpdates(context.Background(), client, workshopAPI, res, func(r workshopResource) { ready = append(ready, r) })
+		progress, firstActive = downloadSnapshot{}, downloadSnapshot{}
+		ctx := withDownloadProgress(context.Background(), func(s downloadSnapshot) {
+			progress = s
+			if s.active > 0 && firstActive.total == 0 {
+				firstActive = s
+			}
+		})
+		return checkWorkshopUpdates(ctx, client, workshopAPI, res, func(r workshopResource) { ready = append(ready, r) })
 	}
 	if e := run(); e != nil {
 		t.Fatal(e)
@@ -94,7 +102,9 @@ func TestWorkshopUpdateDownloadCacheAndRepair(t *testing.T) {
 	if *count != 3 || len(ready) != 3 {
 		t.Fatalf("downloads=%d choices=%d", *count, len(ready))
 	}
+	var total int64
 	for _, r := range ready {
+		total += int64(r.Detail.Size)
 		p, e := verifiedWorkshopArchive(res, r)
 		if e != nil {
 			t.Fatal(e)
@@ -112,11 +122,14 @@ func TestWorkshopUpdateDownloadCacheAndRepair(t *testing.T) {
 			}
 		}
 	}
+	if firstActive.total != total || progress.total != total || progress.written != total {
+		t.Fatal("workshop plan did not include all missing archives", firstActive, progress, total)
+	}
 	ready = nil
 	if e := run(); e != nil {
 		t.Fatal(e)
 	}
-	if *count != 3 || len(ready) != 3 {
+	if *count != 3 || len(ready) != 3 || progress.total != 0 {
 		t.Fatal("unchanged metadata should reuse verified archive")
 	}
 	_, p, e := selectWorkshopResource(res, "skeeto", "")
